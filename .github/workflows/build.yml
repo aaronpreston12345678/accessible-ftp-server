@@ -1,0 +1,32 @@
+# Tests and builds the macOS and Linux versions. The steps are in build_files/ci.sh.
+# The results are kept as artifacts. Publishing a release is a separate step.
+name: Mac and Linux
+on:
+  push:
+    branches: [main, mac-linux]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, name: Mac-AppleSilicon}
+          - {os: macos-15-intel, name: Mac-Intel}
+          - {os: ubuntu-22.04, name: Linux}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements.txt}
+      - run: bash build_files/ci.sh setup
+      - run: bash build_files/ci.sh test
+      - run: bash build_files/ci.sh windows
+      - run: bash build_files/ci.sh build
+      - run: bash build_files/ci.sh start
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ matrix.name }}", path: "output/AccessibleFTP-*"}
