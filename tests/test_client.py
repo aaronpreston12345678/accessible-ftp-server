@@ -105,10 +105,11 @@ class Base(unittest.TestCase):
 
 class Plain(unittest.TestCase):
     def test_safe_names(self):
+        top = os.path.abspath(os.sep + "t")
         for bad in ("..\\..\\evil.exe", "D:x", "a/b", "..", ".", "nul", "COM1.txt", "x. ", "a\0b"):
             good = cc.safe_name(bad)
-            full = os.path.join("C:\\t", good)
-            self.assertEqual(os.path.dirname(os.path.abspath(full)), "C:\\t", bad)
+            full = os.path.join(top, good)
+            self.assertEqual(os.path.dirname(os.path.abspath(full)), top, bad)
             self.assertNotIn(":", good)
         self.assertEqual(cc.safe_name("ünï é.bin"), "ünï é.bin")
 
