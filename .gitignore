@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+# Built programs are on the Releases page
+output/*
+!output/README.txt
+build_files/work/
+# The transfer engine, from https://rclone.org/downloads/
+src/rclone/rclone
+src/rclone/rclone.exe
