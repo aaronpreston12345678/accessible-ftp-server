@@ -1,6 +1,5 @@
 """The file client window: FTP, SFTP, WebDAV and cloud storage."""
 
-import ctypes
 import os
 import threading
 import time
@@ -10,7 +9,9 @@ from datetime import datetime
 import wx
 
 import client_core as core
+import desktop
 import feedback
+import system
 from transfer_ui import TransferFrame, describe, time_text
 from ui_common import Form, FormDialog, TextDialog, announce, ask, message
 
@@ -31,7 +32,7 @@ Control+D: download the selected items
 F5: read the folder again
 F7: new folder
 Control+T: show the transfer window
-Control+H: hide the client in the system tray
+Control+H: hide the client in the {TRAY}
 Control+comma: settings for sounds, speech and updates
 Escape: cancel the transfer, after a question
 In the file list:
@@ -39,26 +40,22 @@ Enter: open a folder
 Backspace: go to the parent folder
 F2: rename
 Delete: delete
-Control+Space: select or unselect an item
-Applications key: menu of actions
-Shift with arrows: select several items. Control+A: select all
+{SELECT}Shift with arrows: select several items. Control+A: select all
 
 TRANSFERS
 When you download a folder, a message tells you how big it is after you choose where to \
 save it. Press Enter to start the download, or Escape to cancel it.
 A transfer window opens for every download and upload. It shows the progress, the speed \
 and the state of each file. Closing it does not stop the transfer.
-If you close the client during a transfer, it continues in the system tray. Windows \
-notifications tell you what is being transferred and when it is finished. Choose the \
-notification or the tray icon to open the window again. To reach the icon with the \
-keyboard, press Windows+B, and look under Show hidden icons if it is not there.
+If you close the client during a transfer, it continues in the {TRAY}. \
+Notifications tell you what is being transferred and when it is finished. {REOPEN}
 
 SOUNDS AND SPEECH
 There are different sounds for a connection that works, a finished download, a finished \
 upload, and a failed transfer. The progress is spoken every 10 percent. Press \
 Control+comma to hear the sounds, change how often the progress is spoken, or turn \
-either of them off. There you can also choose the Windows voice, which keeps speaking \
-while the client is hidden in the system tray.
+either of them off. There you can also choose the {VOICE}, which keeps speaking \
+while the client is hidden in the {TRAY}.
 
 NAMES FOR CONNECTIONS
 Choose any name when you add a connection. To change it later, open the Connection \
@@ -66,8 +63,7 @@ menu and choose Edit or rename connection.
 
 NO CACHE
 Files go straight to the place you choose, and no copies are kept. Folders are read \
-again every time. Only your connections are saved, encrypted for your Windows account. \
-They cannot be used on another computer or by another Windows user.
+again every time. {SAVED}
 
 CLOUD STORAGE
 Dropbox, OneDrive and Google Drive sign in through your web browser. The page asks \
@@ -75,6 +71,29 @@ you to allow a program called rclone, which does the transfers for this program.
 Google Drive also needs your own free Google client ID and secret. The Google Drive \
 window has a button that opens the instructions.
 """
+TRAY = "menu bar" if system.MAC else "system tray"
+if system.WINDOWS:
+    HELP_PARTS = {
+        "SELECT": "Control+Space: select or unselect an item\nApplications key: menu of actions\n",
+        "REOPEN": "Choose the notification or the tray icon to open the window again. To reach the "
+                  "icon with the keyboard, press Windows+B, and look under Show hidden icons if it "
+                  "is not there.",
+        "SAVED": "Only your connections are saved, encrypted for your Windows account. They cannot "
+                 "be used on another computer or by another Windows user."}
+else:
+    HELP_PARTS = {
+        "SELECT": "Shift+F10: menu of actions\n" if not system.MAC else "",
+        "REOPEN": ("To open the window again, choose the program in the Dock. The program also has "
+                   "an icon in the menu bar. In VoiceOver, press VO+M twice to reach it."
+                   if system.MAC else
+                   "To open the window again, start the program again. Some desktops also show "
+                   "its icon in the system tray."),
+        "SAVED": "Only your connections are saved, in an encrypted file. The key is next to it, in "
+                 "a folder that only your user account may open, so do not give that folder to "
+                 "others."}
+for _name, _part in {**HELP_PARTS, "TRAY": TRAY, "VOICE": desktop.VOICE}.items():
+    HELP_TEXT = HELP_TEXT.replace("{" + _name + "}", _part)
+HELP_TEXT = system.keys(HELP_TEXT)
 
 
 def size_text(n):
@@ -262,7 +281,7 @@ class SignInDialog(wx.Dialog):
         s = wx.BoxSizer(wx.VERTICAL)
         s.Add(wx.StaticText(self, label="&What to do:"), 0, wx.ALL, 8)
         box = wx.TextCtrl(self, size=self.FromDIP(wx.Size(480, 90)),
-                          style=wx.TE_MULTILINE | wx.TE_READONLY, value=(
+                          style=wx.TE_MULTILINE | wx.TE_READONLY, value=system.keys(
             f"Sign in to {label} in your web browser and allow access. Then press Alt+Tab to come back here. "
             "This window closes by itself when you are done. Press Escape to cancel."))
         s.Add(box, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
@@ -317,10 +336,10 @@ class ClientSettingsDialog(FormDialog):
             self.STEPS.index(every) if every in self.STEPS else 2)
         self.voice = form.choice("Speak transfers &with:", [
             "My screen reader, while the client is in front",
-            "The Windows voice, also while the client is hidden"], int(config["windows_voice"]))
-        test = wx.Button(self, label="&Hear the Windows voice")
+            f"The {desktop.VOICE}, also while the client is hidden"], int(config["windows_voice"]))
+        test = wx.Button(self, label=f"&Hear the {desktop.VOICE}")
         test.Bind(wx.EVT_BUTTON, lambda e: feedback.speak("Download 50 percent") or message(
-            self, "Windows could not speak. Check that a voice is installed.", wx.ICON_ERROR))
+            self, "The computer could not speak. Check that a voice is installed.", wx.ICON_ERROR))
         form.sizer.Add(test, 0, wx.LEFT | wx.BOTTOM, 6)
         self.updates = form.check("Check for &new versions once a day", config["check_updates"])
         self.finish(form.sizer)
@@ -384,7 +403,7 @@ class ClientFrame(wx.Frame):
              ("&Remove connection...", self.remove_connection), None,
              ("Se&ttings...\tCtrl+,", self.settings),
              ("&Show the server window", self.main.bring_back),
-             ("&Hide in the system tray\tCtrl+H", self.hide), ("&Close", self.Close))
+             (f"&Hide in the {TRAY}\t{'Shift+' if system.MAC else ''}Ctrl+H", self.hide), ("&Close", self.Close))
         menu("&File", ("&Open folder (Enter)", self.open_selected),
              ("&Parent folder (Backspace)", self.go_up),
              ("Re&fresh\tF5", self.refresh), None,
@@ -418,7 +437,7 @@ class ClientFrame(wx.Frame):
         s.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
 
         s.Add(wx.StaticText(root, label="F&iles and folders:"), 0, wx.ALL, 8)
-        self.list = wx.ListCtrl(root, style=wx.LC_REPORT)
+        self.list = desktop.ReportList(root, style=wx.LC_REPORT)
         for i, (name, width) in enumerate((("Name", 380), ("Type", 80), ("Size", 110), ("Changed", 170))):
             self.list.InsertColumn(i, name, width=self.FromDIP(width))
         self.list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.open_selected())
@@ -441,6 +460,7 @@ class ClientFrame(wx.Frame):
         s.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         root.SetSizer(s)
         self.Bind(wx.EVT_CHAR_HOOK, self.on_char)
+        desktop.name_controls(self)
         self.choice.SetFocus()
 
     @staticmethod
@@ -453,6 +473,7 @@ class ClientFrame(wx.Frame):
     # -- helpers
 
     def say(self, text, speak=True):
+        text = system.keys(text)
         if self.status.GetValue() != text:
             at = self.status.GetInsertionPoint()
             self.status.SetValue(text)
@@ -461,8 +482,7 @@ class ClientFrame(wx.Frame):
             announce(self, text)
 
     def has_dialog(self):
-        return not self.IsEnabled() or \
-            ctypes.windll.user32.GetLastActivePopup(self.GetHandle()) != self.GetHandle()
+        return desktop.has_dialog(self)
 
     def idle(self):
         """Check before asking the user anything, so no answer is wasted."""
@@ -858,7 +878,7 @@ class ClientFrame(wx.Frame):
         menu.Destroy()
 
     def on_char(self, event):
-        dropped = ctypes.windll.user32.SendMessageW(self.choice.GetHandle(), 0x157, 0, 0)
+        dropped = desktop.is_dropped_down(self.choice)
         if event.GetKeyCode() == wx.WXK_ESCAPE and self.transferring and not dropped:
             # The transfer window closes with Escape too: one press too many must not cancel.
             if ask(self, "Cancel the transfer?"):
@@ -1020,7 +1040,7 @@ class ClientFrame(wx.Frame):
         jobs = [(os.path.join(target, core.safe_name(i["Name"])),
                  self.join_to(path, i["Name"]), i["IsDir"]) for i in items]
         if len({local.casefold() for local, _, _ in jobs}) < len(jobs):
-            message(self, "Some of these names are the same in Windows, so one would replace the "
+            message(self, "Some of these names are the same on this computer, so one would replace the "
                           "other. Download them one at a time to different folders.")
             return
 
@@ -1168,11 +1188,7 @@ class ClientFrame(wx.Frame):
 
     @staticmethod
     def in_front():
-        """Is one of our windows in front? If not, nothing we announce is heard."""
-        pid = ctypes.c_ulong()
-        user32 = ctypes.windll.user32
-        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
-        return pid.value == os.getpid()
+        return desktop.in_front()
 
     def speak_transfer(self, text, latest=False):
         if self.main.config["windows_voice"]:
@@ -1192,7 +1208,7 @@ class ClientFrame(wx.Frame):
         self.progress.Show()
         if self.progress.IsIconized():
             self.progress.Iconize(False)
-        ctypes.windll.user32.SetForegroundWindow(self.progress.GetHandle())
+        desktop.to_front(self.progress)
 
     def progress_closed(self):
         """The transfer window was closed. The transfer itself goes on."""
@@ -1238,16 +1254,16 @@ class ClientFrame(wx.Frame):
         if self.in_tray():
             self.main.tray.notify(*self.doing)
         else:
-            self.main.tray.notify("Accessible FTP Client", "The client is in the system tray. "
-                                  "Choose its icon to open it again.")
+            self.main.tray.notify("Accessible FTP Client", f"The client is in the {TRAY}. "
+                                  "Choose its icon to open it again." if system.WINDOWS else
+                                  "The client is hidden. Start the program again to open it.")
 
     def come_forward(self):
         was_hidden = not self.IsShown()
         self.Show()
         if self.IsIconized():
             self.Iconize(False)
-        user32 = ctypes.windll.user32
-        if not user32.SetForegroundWindow(user32.GetLastActivePopup(self.GetHandle())):
+        if not desktop.to_front(self):
             self.RequestUserAttention()  # Windows did not let us come to the front
         if was_hidden and self.progress and (self.transferring or self.unseen) \
                 and not self.has_dialog():

@@ -31,6 +31,8 @@ from pyftpdlib.handlers import TLS_FTPHandler
 from pyftpdlib.ioloop import IOLoop
 from pyftpdlib.servers import FTPServer
 
+import system
+
 APP_NAME = "Accessible FTP Server"
 APP_VERSION = "1.3.1"
 
@@ -47,13 +49,14 @@ DEFAULTS = {
     "computer_name": "",
     "welcome": "",
     "ftp_enabled": True,
-    "ftp_port": 21,
+    # Elsewhere, only the administrator may use ports below 1024.
+    "ftp_port": 21 if system.WINDOWS else 2121,
     "ftp_require_tls": False,
     "passive_from": 50000,
     "passive_to": 50100,
     "external_ip": "",
     "sftp_enabled": True,
-    "sftp_port": 22,
+    "sftp_port": 22 if system.WINDOWS else 2222,
     "max_connections": 50,
     "autoban": True,
     "start_on_open": False,
@@ -102,6 +105,7 @@ class Config:
     def __init__(self, data_dir):
         self.data_dir = data_dir
         os.makedirs(data_dir, exist_ok=True)
+        system.make_private(data_dir)
         self.path = os.path.join(data_dir, "settings.json")
         self._lock = threading.RLock()
         self.data = copy.deepcopy(DEFAULTS)
@@ -156,14 +160,16 @@ class Config:
 def is_inside(root, path):
     """True if path, with every link resolved, is root or below it."""
     def norm(p):
-        return os.path.normcase(os.path.realpath(p)).rstrip("\\/") + os.sep
+        return os.path.normcase(os.path.realpath(p)).rstrip("\\/" if system.WINDOWS else "/") + os.sep
     return norm(path).startswith(norm(root))
 
 
 def safe_parts(parts):
-    """Reject names that Windows would interpret as something else."""
+    """Reject names that the system would interpret as something else."""
     for part in parts:
-        if any(c in part for c in ':\\/\0') or part.endswith((" ", ".")):
+        if "/" in part or "\0" in part or part == "..":
+            return False
+        if system.WINDOWS and (":" in part or "\\" in part or part.endswith((" ", "."))):
             return False
     return True
 
@@ -340,13 +346,15 @@ class ServerManager:
 
 def describe_error(e, port):
     # The FTP library re-raises socket errors with only their text.
-    found = re.search(r"WinError (\d+)", str(e))
+    found = re.search(r"(?:WinError|Errno) (\d+)", str(e))
     code = int(found.group(1)) if found else getattr(e, "errno", None)
-    if code in (10048, 98):
+    if code in (10048, 98, 48):  # Windows, Linux, macOS
         return (f"Port {port} is already being used by another program. "
                 "Close that program, or choose another port in Settings.")
     if code in (10013, 13):
-        return f"Windows did not allow the use of port {port}. Choose another port in Settings."
+        why = "" if system.WINDOWS or port >= 1024 else " Ports below 1024 are only for administrators."
+        return (f"{system.NAME} did not allow the use of port {port}.{why} "
+                "Choose another port in Settings.")
     return str(e) or type(e).__name__
 
 
@@ -627,7 +635,7 @@ class _SftpFiles(asyncssh.SFTPServer):
         local = os.path.join(self.root, *parts)
         if not is_inside(self.root, local):
             raise asyncssh.SFTPPermissionDenied("Outside your folder")
-        mapped = os.fsencode(local.replace("\\", "/"))
+        mapped = os.fsencode(local.replace("\\", "/") if system.WINDOWS else local)
         return b"/" + mapped if mapped[1:2] == b":" else mapped
 
     def realpath(self, path):

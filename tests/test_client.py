@@ -3,8 +3,9 @@ import os, socket, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 import client_core as cc
 import server_core as sc
+import system
 
-EXE = os.path.join(os.path.dirname(sc.__file__), "rclone", "rclone.exe")
+EXE = os.path.join(os.path.dirname(sc.__file__), "rclone", system.RCLONE)
 
 
 def free_port():
@@ -114,6 +115,31 @@ class Plain(unittest.TestCase):
     def test_explain(self):
         self.assertNotIn("sign in", cc.explain("open C:/x/report 530.txt: in use").lower())
         self.assertIn("refused", cc.explain("ftp: 530 Login failed"))
+
+
+class Unattended(Base):
+    def test_engine_ends_with_us(self):
+        """Also when the program crashes, no transfer engine may stay behind."""
+        code = ("import sys, os; sys.path.insert(0, sys.argv[1]); import client_core as cc; "
+                "c = cc.Client(sys.argv[2], sys.argv[3]); c.rc.start(); "
+                "print(c.rc.proc.pid, c.rc.url, flush=True); os._exit(1)")
+        got = subprocess.run([sys.executable, "-c", code, os.path.dirname(cc.__file__), EXE,
+                              self.path("d")], stdout=subprocess.PIPE, text=True, timeout=30).stdout
+        port = int(got.rsplit(":", 1)[1].strip("/\n"))
+        end = time.time() + 5
+        while time.time() < end:
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)):
+                    return
+            time.sleep(.1)
+        self.fail("rclone is still running")
+
+    @unittest.skipIf(system.WINDOWS, "Windows encrypts the key instead")
+    def test_private_files(self):
+        sc.Config(self.path("cfg"))
+        self.c.connections()
+        self.assertEqual(os.stat(self.path("cfg")).st_mode & 0o77, 0)
+        self.assertEqual(os.stat(os.path.join(self.c.rc.dir, "key.bin")).st_mode & 0o77, 0)
 
 
 class FtpClient(Base):

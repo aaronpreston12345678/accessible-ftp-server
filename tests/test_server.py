@@ -15,6 +15,7 @@ import unittest.mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 import asyncssh
 import server_core as core
+import system
 
 ALL = [k for k, _ in core.PERMISSIONS]
 PW = "test-pässword-1"
@@ -41,8 +42,12 @@ class Base(unittest.TestCase):
                            (os.path.join(self.outside, "secret.txt"), "secret")):
             with open(path, "w") as f:
                 f.write(text)
-        subprocess.run(["cmd", "/c", "mklink", "/J", os.path.join(self.home, "jump"),
-                        self.outside], check=True, capture_output=True)
+        jump = os.path.join(self.home, "jump")
+        if system.WINDOWS:
+            subprocess.run(["cmd", "/c", "mklink", "/J", jump, self.outside], check=True,
+                           capture_output=True)
+        else:
+            os.symlink(self.outside, jump)
         self.config = core.Config(os.path.join(base, "data"))
         self.fport, self.sport = free_port(), free_port()
         self.config.update({"computer_name": "Tëst PC", "ftp_port": self.fport,

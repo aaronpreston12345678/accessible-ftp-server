@@ -1,9 +1,8 @@
 """The transfer window: what is being copied, how far it is, and the result."""
 
-import os
-
 import wx
 
+import desktop
 from ui_common import message
 
 
@@ -48,7 +47,7 @@ class TransferFrame(wx.Frame):
         s.Add(self.gauge, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         text("F&rom and to:", route)
         s.Add(wx.StaticText(root, label="&Files and folders:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
-        self.list = wx.ListCtrl(root, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.list = desktop.ReportList(root, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
         self.list.InsertColumn(0, "Name", width=self.FromDIP(400))
         self.list.InsertColumn(1, "State", width=self.FromDIP(150))
         for i, name in enumerate(names):
@@ -74,6 +73,7 @@ class TransferFrame(wx.Frame):
         root.SetSizer(s)
         self.Bind(wx.EVT_CHAR_HOOK, self.on_char)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        desktop.name_controls(self)
         self.CentreOnScreen()
         self.progress.SetFocus()
 
@@ -119,7 +119,7 @@ class TransferFrame(wx.Frame):
 
     def open_folder(self):
         try:
-            os.startfile(self.folder)
+            desktop.open_folder(self.folder)
         except OSError as e:
             message(self, f"The folder could not be opened. {e.strerror}", wx.ICON_ERROR)
 

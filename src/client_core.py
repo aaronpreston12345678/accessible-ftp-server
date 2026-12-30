@@ -18,12 +18,8 @@ import urllib.error
 import urllib.request
 
 import asyncssh
-import win32api
-import win32con
-import win32crypt
-import win32job
 
-CREATE_NO_WINDOW = 0x08000000
+import system
 
 # key: (label, uses the web browser to sign in)
 SERVICES = {
@@ -72,7 +68,7 @@ def explain(text):
          "Check the address and port, and that the server is running."),
         (("i/o timeout", "timed out", "did not properly respond"), "The server did not answer in time."),
         (("#403", "#550", "#553", "permission denied", "access is denied", "insufficient"),
-         "The server or Windows did not allow this."),
+         f"The server or {system.NAME} did not allow this."),
         (("object not found", "directory not found", "#404", "no such file", "no such directory"),
          "The file or folder was not found. Press F5 to refresh."),
         (("quota", "#507", "not enough space", "disk full"), "There is not enough storage space."),
@@ -85,7 +81,7 @@ def explain(text):
 
 
 def safe_name(name):
-    """A server's file name, made safe as one Windows file name."""
+    """A server's file name, made safe as one file name on any system."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(". ")
     if re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name, re.IGNORECASE):
         name = "_" + name
@@ -104,28 +100,20 @@ class Rclone:
         self.proc = None
         self.closed = False
         self._lock = threading.Lock()
-        self._job = win32job.CreateJobObject(None, "")
-        info = win32job.QueryInformationJobObject(
-            self._job, win32job.JobObjectExtendedLimitInformation)
-        info["BasicLimitInformation"]["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        win32job.SetInformationJobObject(
-            self._job, win32job.JobObjectExtendedLimitInformation, info)
+        self._guard = system.Guard()
 
     def _config_password(self):
-        """Password of the connections file, readable only by this Windows user."""
+        """Password of the connections file, readable only by this user."""
         path = os.path.join(self.dir, "key.bin")
         if os.path.exists(path):
-            with open(path, "rb") as f:
-                try:
-                    return win32crypt.CryptUnprotectData(f.read(), None, None, None, 0)[1].decode()
-                except Exception as e:
-                    raise ClientError(
-                        "The saved connections belong to another Windows user or computer and "
-                        f"cannot be read here. To start again, delete the folder {self.dir}") from e
+            try:
+                return system.unprotect(path)
+            except Exception as e:
+                raise ClientError(
+                    f"The saved connections belong to another {system.NAME} user or computer and "
+                    f"cannot be read here. To start again, delete the folder {self.dir}") from e
         password = secrets.token_urlsafe(32)
-        with open(path, "wb") as f:
-            f.write(win32crypt.CryptProtectData(password.encode(), "connections",
-                                                None, None, None, 0))
+        system.protect(path, password)
         return password
 
     def _env(self):
@@ -149,8 +137,8 @@ class Rclone:
             open(self.config, "w").close()
         try:
             subprocess.run([self.exe, "config", "encryption", "set", "--config", self.config,
-                            "--password-command", "cmd /c echo %RCLONE_CONFIG_PASS%"],
-                           env=env, creationflags=CREATE_NO_WINDOW, timeout=30,
+                            "--password-command", system.PRINT_PASSWORD],
+                           env=env, creationflags=system.NO_WINDOW, timeout=30,
                            stdin=subprocess.DEVNULL, capture_output=True)
         except subprocess.TimeoutExpired:
             pass
@@ -174,12 +162,11 @@ class Rclone:
                  "--rc-job-expire-duration", "1h"],
                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                creationflags=CREATE_NO_WINDOW)
+                creationflags=system.NO_WINDOW)
             if self.closed:  # closed while we were starting
                 self.proc.kill()
                 raise ClientError("The client is closed.")
-            handle = win32api.OpenProcess(win32con.PROCESS_ALL_ACCESS, False, self.proc.pid)
-            win32job.AssignProcessToJobObject(self._job, handle)
+            self._guard.add(self.proc)
             seen = []
             for line in self.proc.stderr:
                 seen.append(line)
@@ -194,6 +181,7 @@ class Rclone:
 
     def stop(self):
         self.closed = True
+        self._guard.stop()
         if self.proc:
             self.proc.kill()
             self.proc.wait(5)

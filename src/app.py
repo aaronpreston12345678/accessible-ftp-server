@@ -1,12 +1,10 @@
-"""Accessible FTP Server: the Windows interface.
+"""Accessible FTP Server: the user interface.
 
-Only standard Windows controls are used, each created straight after its
-label, so NVDA, JAWS and Narrator can name every control.
+Only the system's standard controls are used, each created straight after its
+label, so screen readers can name every control.
 """
 
 import argparse
-import ctypes
-import hashlib
 import ipaddress
 import os
 import socket
@@ -14,13 +12,12 @@ import sys
 import threading
 import traceback
 
-import win32api
-import win32con
-import win32event
 import wx
 
 import client_ui
+import desktop
 import server_core as core
+import system
 from tray import TrayIcon
 from update_ui import UpdateChecker
 from ui_common import Form, FormDialog, TextDialog, announce, ask, copy_text, message
@@ -51,13 +48,10 @@ Delete on a user: remove that user
 Delete on a connection: disconnect it
 Control+Tab: next page (Users, Connections, Log)
 Control+comma: settings
-Control+H: hide the window in the notification area
+Control+H: hide the window
 F1: this help
 
-To bring back the hidden window, click the program's icon in the notification area. \
-With the keyboard, press Windows+B. If you hear Show hidden icons, press Enter. Use the \
-arrow keys to find Accessible FTP Server, and press Enter. You can also start the \
-program again.
+{REOPEN}
 
 CONNECTING FROM OUTSIDE YOUR HOME OR OFFICE
 Your router must forward the ports to this computer: the FTP port, the passive port \
@@ -67,6 +61,21 @@ SAFETY
 SFTP and FTP with TLS encrypt passwords and files. Plain FTP does not. Over the \
 internet, use SFTP, or turn on "Require encryption" in the FTP settings.
 """
+if system.WINDOWS:
+    TRAY = "notification area"
+    REOPEN = ("To bring back the hidden window, click the program's icon in the notification area. "
+              "With the keyboard, press Windows+B. If you hear Show hidden icons, press Enter. Use "
+              "the arrow keys to find Accessible FTP Server, and press Enter. You can also start "
+              "the program again.")
+elif system.MAC:
+    TRAY = "menu bar"
+    REOPEN = ("To bring back the hidden window, choose the program in the Dock. It also has an icon "
+              "in the menu bar. In VoiceOver, press VO+M twice to reach it.")
+else:
+    TRAY = "background"
+    REOPEN = ("To bring back the hidden window, start the program again. Some desktops also show "
+              "its icon in the system tray.")
+HELP_TEXT = system.keys(HELP_TEXT.replace("{REOPEN}", REOPEN))
 
 
 class NameDialog(FormDialog):
@@ -77,8 +86,8 @@ class NameDialog(FormDialog):
         form = Form(self)
         form.add(wx.StaticText(self, label=(
             "Choose a name for this computer. People see it when they connect by FTP.\n"
-            "This does not change the name of your computer in Windows.")))
-        self.name = form.text("Computer &name (does not rename Windows):", name)
+            f"This does not change the name of your computer in {system.NAME}.")))
+        self.name = form.text(f"Computer &name (does not rename {system.NAME}):", name)
         self.finish(form.sizer)
         self.name.SetFocus()
         self.name.SelectAll()
@@ -142,7 +151,8 @@ class UserDialog(FormDialog):
         if not folder:
             raise self.Problem(self.folder, "Please choose a folder.")
         if not os.path.isabs(folder):
-            raise self.Problem(self.folder, "Enter the full folder path, for example C:\\Shared.")
+            raise self.Problem(self.folder, "Enter the full folder path, for example "
+                                            + ("C:\\Shared." if system.WINDOWS else "/home/me/Shared."))
         if not os.path.isdir(folder):
             if not ask(self, f"The folder {folder} does not exist. Create it?"):
                 raise self.Problem(self.folder, "Please choose a folder that exists.")
@@ -174,7 +184,7 @@ class SettingsDialog(FormDialog):
         self.autoban = f.check("&Block an address for 10 minutes after 10 failed sign ins",
                                c["autoban"])
         self.auto = f.check("&Start the server when this program opens", c["start_on_open"])
-        self.tray = f.check("&Keep running in the notification area when the window is closed",
+        self.tray = f.check(f"&Keep running in the {TRAY} when the window is closed",
                             c["close_to_tray"])
         self.newer = f.check("&Check for new versions once a day", c["check_updates"])
 
@@ -301,6 +311,7 @@ class MainFrame(wx.Frame):
         self.updates = UpdateChecker(self)
         self.build_menu()
         self.build_window()
+        desktop.name_controls(self)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.refresh_users()
         self.refresh_status()
@@ -318,7 +329,10 @@ class MainFrame(wx.Frame):
                     m.AppendSeparator()
                     continue
                 label, action = item
-                entry = m.Append(wx.ID_ANY, label)
+                # A Mac has its own menu for these.
+                known = {self.exit: wx.ID_EXIT, self.settings: wx.ID_PREFERENCES,
+                         self.about: wx.ID_ABOUT} if system.MAC else {}
+                entry = m.Append(known.get(action, wx.ID_ANY), label)
                 self.Bind(wx.EVT_MENU, lambda e, a=action: a(), entry)
                 if action == self.start:
                     self.start_item = entry
@@ -329,7 +343,7 @@ class MainFrame(wx.Frame):
         menu("Ser&ver", ("&Start server\tF5", self.start), ("S&top server\tShift+F5", self.stop),
              None, ("Open file &client...\tCtrl+O", self.open_client),
              ("Settin&gs...\tCtrl+,", self.settings),
-             ("&Hide window\tCtrl+H", self.hide), None, ("E&xit", self.exit))
+             (f"&Hide window\t{'Shift+' if system.MAC else ''}Ctrl+H", self.hide), None, ("E&xit", self.exit))
         menu("&Users", ("&Add user...\tCtrl+N", self.add_user),
              ("&Edit user...", self.edit_user), ("&Remove user...", self.remove_user))
         menu("&Help", ("&Help\tF1", self.help),
@@ -381,7 +395,7 @@ class MainFrame(wx.Frame):
         page = wx.Panel(self.book)
         s = wx.BoxSizer(wx.VERTICAL)
         s.Add(wx.StaticText(page, label=label), 0, wx.ALL, 6)
-        lst = wx.ListCtrl(page, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        lst = desktop.ReportList(page, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
         for i, (name, width) in enumerate(columns):
             lst.InsertColumn(i, name, width=self.FromDIP(width))
         if on_enter:
@@ -476,8 +490,7 @@ class MainFrame(wx.Frame):
     # -- actions
 
     def has_open_dialog(self):
-        return not self.IsEnabled() or \
-            ctypes.windll.user32.GetLastActivePopup(self.GetHandle()) != self.GetHandle()
+        return desktop.has_dialog(self)
 
     def toggle_from_tray(self):
         # Screen readers only speak our announcements while the window is in front.
@@ -636,7 +649,7 @@ class MainFrame(wx.Frame):
 
     def open_client(self):
         if not self.client:
-            exe = os.path.join(HERE, "rclone", "rclone.exe")
+            exe = os.path.join(HERE, "rclone", system.RCLONE)
             self.client = client_ui.ClientFrame(exe, self.config.data_dir, self)
         self.last_used = self.open_client
         self.client.come_forward()
@@ -660,8 +673,8 @@ class MainFrame(wx.Frame):
             self.hide_explained = True
             message(self, f"The window will be hidden. The server is "
                           f"{'still running' if self.manager.running else 'stopped'}.\n\n"
-                          "To bring the window back, choose the program's icon in the "
-                          "notification area, or start the program again.")
+                          + ("To bring the window back, choose the program's icon in the "
+                             f"{TRAY}, or start the program again." if system.WINDOWS else REOPEN))
         self.Hide()
         if not (self.client and self.client.IsShown()):
             self.last_used = self.bring_back
@@ -671,12 +684,10 @@ class MainFrame(wx.Frame):
         self.Show()
         if self.IsIconized():
             self.Iconize(False)
-        user32 = ctypes.windll.user32
-        # If a dialog is open, it must get the focus, not the window behind it.
-        user32.SetForegroundWindow(user32.GetLastActivePopup(self.GetHandle()))
+        desktop.to_front(self)
 
     def end_session(self, event):
-        """Windows is shutting down or signing out: clean up, ask nothing."""
+        """The computer is shutting down or signing out: clean up, ask nothing."""
         self.manager.on_log = lambda line: None
         self.manager.on_sessions = lambda: None
         self.manager.stop()
@@ -748,9 +759,7 @@ def main():
     parser.add_argument("--client", action="store_true")
     args, _ = parser.parse_known_args()
 
-    # Sharp text on scaled displays. Must come before any window.
-    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-    app = wx.App()
+    app = desktop.make_app()
     # Internal toolkit notes must never pop up as message boxes.
     wx.Log.SetActiveTarget(wx.LogStderr())
     app.SetAppName(APP)
@@ -759,18 +768,14 @@ def main():
     elif PORTABLE:
         data_dir = os.path.join(PROGRAM_DIR, "Accessible FTP Server Data")
     else:
-        data_dir = os.path.join(os.environ["APPDATA"], APP)
+        data_dir = system.data_dir(APP)
 
-    # The installer looks for this mutex to know the program is open.
-    app.mutex = win32event.CreateMutex(None, False, "AccessibleFTPServerRunning")
-    # One copy per settings folder: a second start shows the first window.
-    tag = hashlib.sha256(os.path.normcase(data_dir).encode()).hexdigest()[:16]
-    show = win32event.CreateEvent(None, False, False, f"AccessibleFTPServer-{tag}")
-    already_open = win32api.GetLastError() == 183  # ERROR_ALREADY_EXISTS
-    show_client = win32event.CreateEvent(None, False, False, f"AccessibleFTPServer-{tag}-client")
-    if already_open:
-        ctypes.windll.user32.AllowSetForegroundWindow(-1)
-        win32event.SetEvent(show_client if args.client else show)
+    try:
+        instance = desktop.SingleInstance(data_dir, args.client)
+    except OSError as e:
+        message(None, f"The settings folder {data_dir} could not be opened.\n\n{e}", wx.ICON_ERROR)
+        return
+    if instance.already_open:
         return
 
     try:
@@ -791,7 +796,10 @@ def main():
         return
 
     frame = MainFrame(config)
-    # Not skipping the first event tells Windows it may go ahead.
+    app.on_reopen = frame.open_from_tray
+    if system.MAC:  # Quit in the program menu, whichever window is in front
+        app.Bind(wx.EVT_MENU, lambda e: frame.exit(), id=wx.ID_EXIT)
+    # Not skipping the first event tells the system it may go ahead.
     app.Bind(wx.EVT_QUERY_END_SESSION, lambda e: None)
     app.Bind(wx.EVT_END_SESSION, frame.end_session)
 
@@ -805,10 +813,7 @@ def main():
 
     def wait_for_show():
         while True:
-            which = win32event.WaitForMultipleObjects((show, show_client), False,
-                                                      win32event.INFINITE)
-            wx.CallAfter(frame.open_client if which == win32con.WAIT_OBJECT_0 + 1
-                         else frame.bring_back)
+            wx.CallAfter(frame.open_client if instance.wait() else frame.bring_back)
     threading.Thread(target=wait_for_show, daemon=True).start()
 
     if args.client:

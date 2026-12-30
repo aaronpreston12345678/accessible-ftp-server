@@ -7,3 +7,7 @@ build_files/work/
 # The transfer engine, from https://rclone.org/downloads/
 src/rclone/rclone
 src/rclone/rclone.exe
+logs/
+d/
+run.log
+unpacked/

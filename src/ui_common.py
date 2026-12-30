@@ -1,38 +1,14 @@
 """Accessible building blocks shared by the server and client windows."""
 
-import ctypes
-
 import wx
 
+import desktop
 from server_core import APP_NAME as APP
+from system import keys
 
 
 def announce(window, text, latest=False):
-    """Ask the screen reader to speak text without moving the focus.
-
-    latest: skip older texts of this kind that it has not spoken yet.
-    """
-    try:
-        uia, ole = ctypes.windll.UIAutomationCore, ctypes.windll.oleaut32
-        ptr = ctypes.c_void_p
-        ole.SysAllocString.argtypes, ole.SysAllocString.restype = [ctypes.c_wchar_p], ptr
-        ole.SysFreeString.argtypes = [ptr]
-        uia.UiaHostProviderFromHwnd.argtypes = [ptr, ptr]
-        uia.UiaRaiseNotificationEvent.argtypes = [ptr, ctypes.c_int, ctypes.c_int, ptr, ptr]
-        provider = ptr()
-        if uia.UiaHostProviderFromHwnd(window.GetHandle(), ctypes.byref(provider)) != 0:
-            return False
-        words, tag = ole.SysAllocString(text), ole.SysAllocString("progress" if latest else "status")
-        try:  # 2 = action completed. Then 2 = speak all, 3 = only the most recent
-            return uia.UiaRaiseNotificationEvent(provider, 2, 3 if latest else 2, words, tag) == 0
-        finally:
-            ole.SysFreeString(words)
-            ole.SysFreeString(tag)
-            release = ctypes.cast(ctypes.cast(provider, ctypes.POINTER(ptr))[0],
-                                  ctypes.POINTER(ptr))[2]
-            ctypes.WINFUNCTYPE(ctypes.c_ulong, ptr)(release)(provider)
-    except (AttributeError, OSError):
-        return False  # Windows older than 10 version 1709
+    return desktop.announce(window, keys(text), latest)
 
 
 def title_for(window):
@@ -45,7 +21,7 @@ def title_for(window):
 
 
 def message(parent, text, icon=wx.ICON_INFORMATION):
-    wx.MessageBox(text, title_for(parent), wx.OK | icon, parent)
+    wx.MessageBox(keys(text), title_for(parent), wx.OK | icon, parent)
 
 
 def ask(parent, text):
