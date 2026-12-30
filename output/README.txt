@@ -1,4 +1,4 @@
-ACCESSIBLE FTP SERVER AND CLIENT 1.3.1
+ACCESSIBLE FTP SERVER AND CLIENT 1.4.0
 
 FILES
 AccessibleFTPServer-Setup.exe: the installer, for the server and the client.
@@ -20,6 +20,11 @@ It connects to FTP, SFTP, WebDAV, Dropbox, OpenDrive, OneDrive and Google Drive.
 - A transfer window opens for every download and upload, with the progress, the
   speed and the state of each file. Closing that window does not stop the transfer.
   Control+T opens it again. Escape in the client window asks before it cancels.
+- To download many files at once, collect them in the download queue. Select items and
+  press Control+Shift+D, go to other folders or connections, and add more. Control+Q
+  shows the queue. Alt+Up and Alt+Down change the order, Delete removes items, and
+  Download all asks where to save everything. If one item fails, the others are still
+  downloaded, and the failed one stays in the queue. Closing the client empties it.
 - If you close the client during a transfer, it continues in the system tray.
   Windows notifications tell you what is being transferred and when it is finished.
 - Click the tray icon, or a notification, to open the window again. With the

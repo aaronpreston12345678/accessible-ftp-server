@@ -33,6 +33,7 @@ class TransferFrame(wx.Frame):
         self.SetIcon(icon)
         self.folder, self.on_closed = folder, on_closed
         self.running = True
+        self.failed = set()  # rows that failed while the others go on
         root = wx.Panel(self)
         s = wx.BoxSizer(wx.VERTICAL)
 
@@ -92,7 +93,7 @@ class TransferFrame(wx.Frame):
         self.gauge.SetValue(percent)
         self.set_text(text)
         for i in range(finished):
-            self.set_state(i, "Finished")
+            self.set_state(i, "Failed" if i in self.failed else "Finished")
         if finished < self.list.GetItemCount():
             self.set_state(finished, state)
 
@@ -103,7 +104,9 @@ class TransferFrame(wx.Frame):
         self.set_text(text)
         self.gauge.SetValue(100 if state == "Finished" else 0)
         for i in range(self.list.GetItemCount()):
-            if state == "Finished":
+            if i in self.failed:
+                self.set_state(i, "Failed")
+            elif state == "Finished":
                 self.set_state(i, state)
             elif self.list.GetItemText(i, 1) == "Waiting" and i:
                 self.set_state(i, "Not started")

@@ -1,7 +1,7 @@
 """Adds the EXE files to the draft release and publishes it once all files match.
 The GitHub token stays in memory: it is never printed or saved."""
 import hashlib, json, os, subprocess, sys, urllib.request, urllib.error, urllib.parse
-USER, REPO, TAG = "aaronpreston12345678", "aaronpreston12345678/accessible-ftp-server", "v1.3.1"
+USER, REPO, TAG = "aaronpreston12345678", "aaronpreston12345678/accessible-ftp-server", "v1.4.0"
 OUT = sys.argv[1]; NAMES = ["AccessibleFTPServer-Setup.exe", "AccessibleFTPServer-Portable.exe", "README.txt"]
 say = lambda *a: print(*a, flush=True)
 env = {**os.environ, "GCM_GITHUB_AUTHMODES": "browser", "GCM_INTERACTIVE": "always"}

@@ -12,6 +12,7 @@ import client_core as core
 import desktop
 import feedback
 import system
+from queue_ui import DownloadQueue, QueueDialog, items_text, local_names
 from transfer_ui import TransferFrame, describe, time_text
 from ui_common import Form, FormDialog, TextDialog, announce, ask, message
 
@@ -29,7 +30,7 @@ Control+N: new connection
 Control+U: upload files
 Control+Shift+U: upload a folder
 Control+D: download the selected items
-F5: read the folder again
+{QUEUE_KEYS}F5: read the folder again
 F7: new folder
 Control+T: show the transfer window
 Control+H: hide the client in the {TRAY}
@@ -50,7 +51,7 @@ and the state of each file. Closing it does not stop the transfer.
 If you close the client during a transfer, it continues in the {TRAY}. \
 Notifications tell you what is being transferred and when it is finished. {REOPEN}
 
-SOUNDS AND SPEECH
+{QUEUE}SOUNDS AND SPEECH
 There are different sounds for a connection that works, a finished download, a finished \
 upload, and a failed transfer. The progress is spoken every 10 percent. Press \
 Control+comma to hear the sounds, change how often the progress is spoken, or turn \
@@ -74,6 +75,18 @@ window has a button that opens the instructions.
 TRAY = "menu bar" if system.MAC else "system tray"
 if system.WINDOWS:
     HELP_PARTS = {
+        "QUEUE_KEYS": "Control+Shift+D: add the selected items to the download queue\n"
+                      "Control+Q: show the download queue\n",
+        "QUEUE": "DOWNLOAD QUEUE\n"
+                 "Collect files and folders first, and download them all at once. Select items and "
+                 "press Control+Shift+D. Then go to another folder, or another connection, and add "
+                 "more. You can also add items while a transfer is running.\n"
+                 "Control+Q shows the queue. There, Alt+Up and Alt+Down change the order, Delete "
+                 "removes the selected items from the queue, and Download all asks where to save "
+                 "everything. If one item fails, the others are still downloaded. Items that "
+                 "failed or were cancelled stay in the queue, so you can try them again. If two "
+                 "items have the same name, the second one gets a number. The queue is emptied "
+                 "when you close the client.\n\n",
         "SELECT": "Control+Space: select or unselect an item\nApplications key: menu of actions\n",
         "REOPEN": "Choose the notification or the tray icon to open the window again. To reach the "
                   "icon with the keyboard, press Windows+B, and look under Show hidden icons if it "
@@ -82,6 +95,7 @@ if system.WINDOWS:
                  "be used on another computer or by another Windows user."}
 else:
     HELP_PARTS = {
+        "QUEUE_KEYS": "", "QUEUE": "",
         "SELECT": "Shift+F10: menu of actions\n" if not system.MAC else "",
         "REOPEN": ("To open the window again, choose the program in the Dock. The program also has "
                    "an icon in the menu bar. In VoiceOver, press VO+M twice to reach it."
@@ -371,6 +385,8 @@ class ClientFrame(wx.Frame):
         self.last_status = 0
         self.transferring = False
         self.progress = None  # the transfer window
+        self.downloads = DownloadQueue()  # only filled on Windows
+        self.queue_window = None          # while it is open
         self.unseen = False   # a transfer ended while everything was hidden
         self.doing = ("", "") # title and text for notifications
         self.cancel_event = threading.Event()
@@ -410,6 +426,8 @@ class ClientFrame(wx.Frame):
              ("&Upload files...\tCtrl+U", self.upload_files),
              ("Up&load a folder...\tCtrl+Shift+U", self.upload_folder),
              ("&Download...\tCtrl+D", self.download),
+             *((("&Add to the download queue\tCtrl+Shift+D", self.add_to_queue),
+                ("Download &queue...\tCtrl+Q", self.show_queue)) if system.WINDOWS else ()),
              ("&Transfer window\tCtrl+T", self.show_progress),
              ("&Cancel transfer (Escape)", self.cancel_transfer), None,
              ("&New folder...\tF7", self.new_folder), ("Rena&me... (F2)", self.rename),
@@ -446,6 +464,8 @@ class ClientFrame(wx.Frame):
         s.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         row = wx.BoxSizer(wx.HORIZONTAL)
         self.buttons(root, row, ("&Upload files...", self.upload_files), ("&Download...", self.download),
+                     *((("&Add to queue", self.add_to_queue), ("&Queue...", self.show_queue))
+                       if system.WINDOWS else ()),
                      ("New folde&r...", self.new_folder), ("Rena&me...", self.rename),
                      ("D&elete...", self.delete))
         s.Add(row, 0, wx.ALL, 8)
@@ -685,6 +705,7 @@ class ClientFrame(wx.Frame):
     def saved_connection(self, old, new):
         if self.name == old:
             self.name = new
+        self.downloads.rename_connection(old, new)
         self.load_connections(new, lambda: self.open(new, "", connecting=True))
 
     def store(self, name, wanted, kind, values, existing, failed, again):
@@ -756,6 +777,7 @@ class ClientFrame(wx.Frame):
                                             " No connections left. Press Control+N to add one."))
 
         def done(_):
+            self.downloads.forget_connection(name)
             if self.name == name:
                 self.name, self.path, self.items = "", "", []
                 self.list.DeleteAllItems()
@@ -869,6 +891,8 @@ class ClientFrame(wx.Frame):
     def on_context_menu(self, event):
         menu = wx.Menu()
         for label, action in (("&Open folder", self.open_selected), ("&Download...", self.download),
+                              *((("&Add to the download queue", self.add_to_queue),)
+                                if system.WINDOWS else ()),
                               ("&Upload files...", self.upload_files), ("&New folder...", self.new_folder),
                               ("Rena&me...", self.rename), ("D&elete...", self.delete)):
             entry = menu.Append(wx.ID_ANY, label)
@@ -1044,30 +1068,38 @@ class ClientFrame(wx.Frame):
                           "other. Download them one at a time to different folders.")
             return
 
+        def refused():
+            self.transferring = False
+
         def start():
             if self.may_replace([os.path.basename(p) for p, _, _ in jobs if os.path.exists(p)]):
                 self.run_transfer(name, jobs, False, target)
             else:
-                self.transferring = False
+                refused()
         self.transferring = True  # from here on, no other transfer may start
         if not any(i["IsDir"] for i in items):
             start()  # the list already shows the size of files
             return
+        self.tell_size([(name, remote, is_dir, i["Size"]) for i, (_, remote, is_dir)
+                        in zip(items, jobs)], "", start, refused)
 
+    def tell_size(self, parts, note, start, refused):
+        """Tell how big a download is, then start() it or not. note: more to tell.
+
+        parts: (connection, path, is a folder, size)."""
         def measure():
             size = files = unknown = 0
-            for item, (_, remote, is_dir) in zip(items, jobs):
-                found = self.client.size(name, remote) if is_dir else \
-                    (max(0, item["Size"]), 1, item["Size"] < 0)
+            for name, remote, is_dir, known in parts:
+                found = self.client.size(name, remote) if is_dir else (max(0, known), 1, known < 0)
                 size, files, unknown = size + found[0], files + found[1], unknown + found[2]
             return size, files, unknown
 
         def tell(text):
             def show():
-                if self.may_download(text):
+                if self.may_download(text + note):
                     start()
                 else:
-                    self.transferring = False
+                    refused()
             self.when_free(show)
 
         def failed(error):  # not knowing the size is no reason to refuse the download
@@ -1075,7 +1107,7 @@ class ClientFrame(wx.Frame):
                  ("It took too long to count." if isinstance(error, core.Cancelled) else
                   self.error_text(error)))
             return True
-        what = describe([i["Name"] for i in items])
+        what = describe([remote.rpartition("/")[2] for _, remote, _, _ in parts])
         self.work("Checking the size of the download", measure,
                   lambda found: tell(download_size_text(what, *found)), failed)
 
@@ -1086,13 +1118,110 @@ class ClientFrame(wx.Frame):
             d.SetOKCancelLabels("&Download", "&Cancel")
             return d.ShowModal() == wx.ID_OK
 
-    def run_transfer(self, name, jobs, upload, folder):
-        """folder: on the server for uploads, on this computer for downloads."""
+    # -- the download queue
+
+    def add_to_queue(self):
+        items = self.need_selection()
+        if not items:
+            return
+        new = self.downloads.add(self.name, [(self.join_to(self.path, i["Name"]), i["IsDir"],
+                                              i["Size"]) for i in items])
+        what = items[0]["Name"] if len(items) == 1 else items_text(new)
+        if not new:
+            text = "Already in the download queue"
+        else:
+            text = f"{what} added to the download queue"
+            if new < len(items):
+                text += f", {len(items) - new} already there"
+        self.say(f"{text}. {items_text(len(self.downloads.entries))} in the queue")
+
+    def show_queue(self):
+        if not self.downloads.entries:
+            message(self, "The download queue is empty. Select files or folders in the list, and "
+                          "press Control+Shift+D to add them.")
+            return
+        with QueueDialog(self, self.downloads, size_text, lambda: self.transferring) as d:
+            self.queue_window = d
+            try:
+                answer = d.ShowModal()
+            finally:
+                self.queue_window = None
+        if answer == wx.ID_OK:
+            self.download_queue()
+
+    def queue_changed(self):
+        if self.queue_window:
+            self.queue_window.refresh()
+
+    def download_queue(self):
+        batch = list(self.downloads.entries)
+        if self.transferring or not batch or not self.idle():
+            return
+        with wx.DirDialog(self, "Choose where to save everything in the queue") as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+            target = d.GetPath()
+        names = local_names(batch)
+        jobs = [(os.path.join(target, n), e.path, e.is_dir) for n, e in zip(names, batch)]
+        self.transferring = True  # from here on, no other transfer may start
+        for e in batch:
+            e.active = True
+
+        def refused():
+            self.transferring = False
+            for e in batch:
+                e.active = False
+            self.say("Not started. The download queue is kept")
+
+        def start():
+            if self.may_replace([n for n, (p, _, _) in zip(names, jobs) if os.path.exists(p)]):
+                for e in batch:
+                    e.error = ""
+                self.run_transfer("", jobs, False, target, batch)
+            else:
+                refused()
+        other = [n for n, e in zip(names, batch) if n != core.safe_name(e.name)]
+        note = f"\n\nSome items have the same name, so these get a number: {describe(other)}." \
+            if other else ""
+        self.tell_size([(e.connection, e.path, e.is_dir, e.size) for e in batch], note,
+                       start, refused)
+
+    def transfer_batch(self, batch, jobs, progress, cancelled, ended):
+        """Download from several places. One that fails does not stop the others.
+
+        ended(number, error text) is called after each one."""
+        for number, (entry, job) in enumerate(zip(batch, jobs)):
+            if cancelled():
+                raise core.Cancelled("The transfer was cancelled.")
+            error = ""
+            try:
+                self.client.transfer(
+                    entry.connection, [job], False,
+                    lambda done, _, stats, n=number: done < 1 and progress(n + done, len(jobs), stats),
+                    cancelled)
+            except core.Cancelled:
+                raise
+            except Exception as e:
+                if self.client.rc.closed:
+                    raise
+                error = self.error_text(e)
+            ended(number, error)
+            progress(number + 1, len(jobs), {})
+
+    def run_transfer(self, name, jobs, upload, folder, batch=None):
+        """folder: on the server for uploads, on this computer for downloads.
+
+        batch: the entries of the download queue, if that is what is downloaded.
+        """
         verb = "Upload" if upload else "Download"
         names = [os.path.basename(p) if upload else r.rsplit("/", 1)[-1] for p, r, _ in jobs]
+        if batch:
+            names = [os.path.basename(p) for p, _, _ in jobs]  # may have got a number
         what = describe(names)
         here = os.path.dirname(jobs[0][0])
         there = f"{name}: /{jobs[0][1].rpartition('/')[0]}"
+        if batch:
+            there = describe(list(dict.fromkeys(e.place for e in batch)))
         route = f"From {here} to {there}" if upload else f"From {there} to {here}"
         self.doing = (f"{verb}ing {what}", route)
         self.transferring, self.unseen = True, False
@@ -1109,7 +1238,7 @@ class ClientFrame(wx.Frame):
         # Shown once the file dialog has closed, so it keeps the focus.
         wx.CallLater(200, lambda: window and window is self.progress and self.IsShown() and
                      self.show_progress())
-        spoken = [0]
+        spoken, problems = [0], []
 
         def show(done, total, stats):
             if self.closed or not self.transferring:
@@ -1139,10 +1268,33 @@ class ClientFrame(wx.Frame):
                 spoken[0] = reached
                 self.speak_transfer(f"{verb} {reached} percent", latest=True)
 
+        def ended(number, problem):
+            """One item of the queue is done."""
+            if self.closed:
+                return
+            entry = batch[number]
+            entry.active, entry.error = False, problem.split("\n")[0]
+            if problem:
+                problems.append(f"{entry.name}: {problem}")
+                window.failed.add(number)
+            else:
+                self.downloads.remove([entry])
+            window.set_state(number, "Failed" if problem else "Finished")
+            self.queue_changed()
+
         def finish(error):
             if self.closed:
                 return
             self.transferring = False
+            if batch:
+                for e in batch:
+                    e.active = False
+                self.queue_changed()
+                if problems and not error:
+                    good = len(jobs) - len(problems)
+                    error = core.ClientError(
+                        f"{good} of {items_text(len(jobs))} downloaded. {len(problems)} failed and "
+                        f"stayed in the download queue. {problems[0]}")
             self.cancel_item.Enable(False)
             self.gauge.SetValue(0)
             self.main.tray.update(activity="")
@@ -1150,7 +1302,11 @@ class ClientFrame(wx.Frame):
             failed = bool(error) and not cancelled
             count = f"{len(jobs)} item{'' if len(jobs) == 1 else 's'}"
             state = "Cancelled" if cancelled else "Failed" if failed else "Finished"
+            if batch and failed and len(problems) < len(jobs):
+                state = "Partly finished"
             result = f"{verb} {state.lower()}" + ("" if error else f", {count}")
+            if batch and cancelled:
+                result += ". What was not downloaded is still in the queue"
             detail = f"{result}. {self.error_text(error)}" if failed else result
             window.finish(f"{verb} {state.lower()}: {what}", detail, state)
             self.unseen = not self.IsShown()
@@ -1179,8 +1335,12 @@ class ClientFrame(wx.Frame):
         def run():
             error = None
             try:
-                self.client.transfer(name, jobs, upload, lambda *a: wx.CallAfter(show, *a),
-                                     cancel.is_set)
+                if batch:
+                    self.transfer_batch(batch, jobs, lambda *a: wx.CallAfter(show, *a), cancel.is_set,
+                                        lambda *a: wx.CallAfter(ended, *a))
+                else:
+                    self.client.transfer(name, jobs, upload, lambda *a: wx.CallAfter(show, *a),
+                                         cancel.is_set)
             except Exception as e:
                 error = e
             wx.CallAfter(finish, error)
@@ -1276,7 +1436,11 @@ class ClientFrame(wx.Frame):
         if self.changing:
             return ask(self, f"{self.changing} is not finished. If you close now, it may be only "
                              "partly done. Close anyway?")
-        return not self.transferring or ask(self, "A transfer is running. Cancel it and close?")
+        if self.transferring:
+            return ask(self, "A transfer is running. Cancel it and close?")
+        waiting = len(self.downloads.entries)
+        return not waiting or ask(self, f"The download queue still has {items_text(waiting)}. Close "
+                                        "the client and empty the queue?")
 
     def on_close(self, event):
         if event.CanVeto() and self.in_tray() and self.main.config["close_to_tray"] \

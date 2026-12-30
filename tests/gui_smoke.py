@@ -128,6 +128,8 @@ def test():
     ui(lambda: f.open("Testserver", "pics")); until(lambda: f.path == "pics" and not f.busy, "pics")
     ui(f.go_up); until(lambda: f.path == "" and not f.busy, "the top folder")
     assert ui(lambda: f.items[f.list.GetFocusedItem()]["Name"]) == "pics"
+    if system.WINDOWS:
+        queue(f)
     # Every dialog can be built, and closes again.
     for make in (lambda: program.UserDialog(main, config), lambda: program.SettingsDialog(main, config),
                  lambda: client_ui.ConnectionDialog(f, "sftp", set()), lambda: client_ui.ConnectionDialog(f, "drive", set()),
@@ -144,6 +146,97 @@ def test():
     if len(sys.argv) > 1:
         time.sleep(float(os.environ.get("SMOKE_WAIT", "1")))  # others may look at us now
     print("voice:", feedback.speak("Test"), "sound:", feedback.play("connected"))
+
+
+def queue(f):
+    """Collect from two folders and two connections, change the order, download at once."""
+    for n, text in (("pics/one.txt", "other"), ("gone.txt", "x")):
+        with open(os.path.join(home, *n.split("/")), "w") as file:
+            file.write(text)
+    f.client.save("Second", "ftp", {"host": "127.0.0.1", "port": fp, "user": "bob", "pass": "pw",
+                                    "explicit_tls": "false"})
+
+    def add(connection, path, *wanted):
+        ui(lambda: f.open(connection, path))
+        until(lambda: (f.name, f.path) == (connection, path) and not f.busy, path)
+        def choose():
+            for i, item in enumerate(f.items):
+                f.list.Select(i, item["Name"] in wanted)
+            f.add_to_queue()
+            return f.status.GetValue()
+        return ui(choose)
+    assert add("Testserver", "", "one.txt", "gone.txt") == \
+        "2 items added to the download queue. 2 items in the queue"
+    assert add("Testserver", "", "one.txt") == "Already in the download queue. 2 items in the queue"
+    add("Testserver", "pics", "one.txt", "in")
+    assert add("Second", "", "two.txt") == "two.txt added to the download queue. 5 items in the queue"
+    order = lambda: [(e.connection, e.path) for e in f.downloads.entries]
+    wx.CallAfter(f.show_queue)
+    d = until(lambda: f.queue_window, "the queue window")
+    until(lambda: d.IsShown(), "the queue on the screen")
+    import gui_driver
+    shown = ui(lambda: [gui_driver.describe(c.GetHandle()) for c in d.GetChildren() if c.AcceptsFocus()])
+    print("queue controls:", [(c["role"], c["name"]) for c in shown])
+    assert all(c["name"] for c in shown), shown
+    assert ui(d.total.GetValue) == "5 items, 36 bytes, not counting 1 folder", ui(d.total.GetValue)
+
+    def pick(*rows):
+        for i in range(d.list.GetItemCount()):
+            d.list.Select(i, i in rows)
+        d.list.Focus(rows[0])
+    before = order()
+    ui(lambda: (pick(3, 4), d.move(-1)))
+    assert order() == before[:2] + before[3:] + before[2:3], order()
+    assert ui(lambda: [e.path for e in d.selected()]) == [p for _, p in before[3:]]
+    ui(lambda: (d.move(-1), d.move(-1), d.move(-1)))  # the last one is already at the top
+    assert order() == before[3:] + before[:3], order()
+    ui(lambda: (d.move(1), pick(4), d.remove()))
+    assert len(order()) == 4 and ui(d.list.GetItemCount) == 4 and ui(d.list.GetFocusedItem) == 3
+    removed = next(e for e in before if e not in order())
+    ui(lambda: d.EndModal(wx.ID_CANCEL)); until(lambda: not f.queue_window, "closing")
+    add(removed[0], removed[1].rpartition("/")[0], removed[1].rpartition("/")[2])
+    assert sorted(order()) == sorted(before)
+
+    # A file that has vanished must not stop the others, and stays in the queue.
+    os.remove(os.path.join(home, "gone.txt"))
+    seen.clear()
+    wx.CallAfter(f.show_queue); d = until(lambda: f.queue_window and f.queue_window.IsShown() and f.queue_window, "the queue")
+    ui(d.on_download)
+    until(lambda: f.progress and f.progress.failed and not f.transferring, "the queue to finish")
+    assert "7 files" not in seen[0] and "get a number" in seen[0], seen
+    assert order() == [("Testserver", "gone.txt")], order()
+    assert f.downloads.entries[0].state.startswith("Failed: "), f.downloads.entries
+    states = ui(lambda: {f.progress.list.GetItemText(i): f.progress.list.GetItemText(i, 1) for i in range(5)})
+    assert states == {"one.txt": "Finished", "one (2).txt": "Finished", "two.txt": "Finished",
+                      "in": "Finished", "gone.txt": "Failed"}, states
+    assert ui(f.progress.GetTitle).startswith("Download partly finished"), ui(f.progress.GetTitle)
+    print("queue result:", ui(f.progress.progress.GetValue))
+    sizes = sorted(os.path.getsize(os.path.join(save, n)) for n in ("one.txt", "one (2).txt", "two.txt"))
+    assert sizes == [5, 10, 20] and os.path.exists(os.path.join(save, "in", "b.bin")), sizes
+
+    # Cancelling keeps what was not downloaded.
+    until(lambda: not ui(f.has_dialog), "no dialog")
+    ui(lambda: f.downloads.remove(list(f.downloads.entries)))
+    add("Testserver", "", "one.txt", "two.txt")
+    real = f.client.transfer
+    def slow(name, items, upload, progress, cancelled):
+        if items[0][1] == "two.txt":
+            until(cancelled, "the cancel")
+            raise client_ui.core.Cancelled("cancelled")
+        return real(name, items, upload, progress, cancelled)
+    f.client.transfer = slow
+    wx.CallAfter(f.download_queue)
+    until(lambda: order() == [("Testserver", "two.txt")], "the first file")
+    ui(lambda: f.downloads.remove(list(f.downloads.entries)))
+    assert order() == [("Testserver", "two.txt")], "a running download was removed"
+    add("Testserver", "pics", "one.txt")  # adding works during a transfer
+    ui(f.cancel_transfer); until(lambda: not f.transferring, "cancelling")
+    f.client.transfer = real
+    assert [e.state for e in f.downloads.entries] == ["Waiting", "Waiting"]
+    ui(lambda: f.downloads.rename_connection("Testserver", "New"))
+    assert order() == [("New", "two.txt"), ("New", "pics/one.txt")]
+    ui(lambda: f.downloads.forget_connection("New"))
+    assert not order()
 
 
 def names_of_controls():

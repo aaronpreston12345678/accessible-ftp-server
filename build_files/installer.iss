@@ -5,8 +5,8 @@
 [Setup]
 AppId={{7D0B6C0E-3B0B-4B5D-9E0F-5A7E1C24F0A1}
 AppName={#Name}
-AppVersion=1.3.1
-AppVerName={#Name} 1.3.1
+AppVersion=1.4.0
+AppVerName={#Name} 1.4.0
 DefaultDirName={autopf}\{#Name}
 DefaultGroupName={#Name}
 DisableProgramGroupPage=yes
