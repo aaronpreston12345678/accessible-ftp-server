@@ -9,7 +9,9 @@ FILES = {  # from https://downloads.rclone.org/v1.76.1/SHA256SUMS
 }
 kind, digest = FILES[sys.platform, platform.machine()]
 url = f"https://downloads.rclone.org/{VERSION}/rclone-{VERSION}-{kind}.zip"
-data = urllib.request.urlopen(url, timeout=120).read()
+# The site refuses Python's standard name with error 403.
+request = urllib.request.Request(url, headers={"User-Agent": "build-script"})
+data = urllib.request.urlopen(request, timeout=120).read()
 if hashlib.sha256(data).hexdigest() != digest:
     sys.exit("rclone is not the expected file")
 target = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "rclone", "rclone")
