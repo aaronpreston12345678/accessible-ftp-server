@@ -40,9 +40,12 @@ class TrayIcon:
         self.icon = self.shown = None
         if wx.adv.TaskBarIcon.IsAvailable():
             size = 18 if MAC else 24
-            image = icon.ConvertToImage() if hasattr(icon, "ConvertToImage") else \
-                wx.Bitmap(icon).ConvertToImage()
-            self.icon = wx.Icon(wx.Bitmap(image.Scale(size, size, wx.IMAGE_QUALITY_HIGH)))
+            # wx.Bitmap(icon) and wx.Icon(bitmap) do not work on every system.
+            picture = wx.Bitmap()
+            picture.CopyFromIcon(icon)
+            image = picture.ConvertToImage().Scale(size, size, wx.IMAGE_QUALITY_HIGH)
+            self.icon = wx.Icon()
+            self.icon.CopyFromBitmap(wx.Bitmap(image))
             self.shown = _Icon(self)
             if not MAC:  # on a Mac, a click opens the menu
                 for event in (wx.adv.EVT_TASKBAR_LEFT_UP, wx.adv.EVT_TASKBAR_LEFT_DCLICK):

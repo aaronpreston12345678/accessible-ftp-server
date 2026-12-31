@@ -1,5 +1,6 @@
 # PyInstaller recipe for macOS and Linux. Used by build_unix.py.
 import os, re, sys
+from PyInstaller.utils.hooks import collect_submodules
 root = os.path.dirname(SPECPATH)
 src = os.path.join(root, "src")
 version = re.search(r'APP_VERSION = "(.+)"', open(os.path.join(src, "server_core.py"), encoding="utf-8").read())[1]
@@ -8,7 +9,7 @@ a = Analysis([os.path.join(src, "app.py")], pathex=[src],
              binaries=[(os.path.join(src, "rclone", "rclone"), "rclone")],
              datas=[(os.path.join(src, "app.ico"), "."), (os.path.join(src, "sounds"), "sounds"),
                     (os.path.join(src, "rclone", "LICENSE.txt"), "rclone")],
-             hiddenimports=["desktop_unix", "tray_unix"], excludes=["numpy", "tkinter"])
+             hiddenimports=["desktop_unix", "tray_unix", *collect_submodules("asyncssh")], excludes=["numpy", "tkinter"])
 if not mac:
     # GTK and everything under it must be the ones of the computer it runs on:
     # they belong together with the theme and with Orca's connection to it.
