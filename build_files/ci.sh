@@ -12,6 +12,14 @@ setup() {
       openbox python3-gi gir1.2-atspi-2.0 speech-dispatcher > /dev/null
     pip install -q -f https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-22.04 wxPython==4.2.5
   fi
+  if [ "$(uname -sm)" = "Darwin x86_64" ]; then
+    # There is no ready-made cryptography for Intel Macs. Build it with OpenSSL inside:
+    # otherwise the finished program would load the older OpenSSL that comes with Python.
+    OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" \
+      pip install -q --no-cache-dir "$(grep '^cryptography==' requirements.txt | tr -d '\r')"
+    rust=$(python -c "import cryptography.hazmat.bindings._rust as r; print(r.__file__)")
+    if otool -L "$rust" | grep -E "libssl|libcrypto"; then echo "OpenSSL is not inside cryptography"; exit 1; fi
+  fi
   pip install -q -r requirements.txt
   python build_files/get_rclone.py
 }

@@ -1,5 +1,5 @@
 # PyInstaller recipe for macOS and Linux. Used by build_unix.py.
-import os, re, sys
+import os, platform, re, sys
 from PyInstaller.utils.hooks import collect_submodules
 root = os.path.dirname(SPECPATH)
 src = os.path.join(root, "src")
@@ -26,5 +26,6 @@ files = COLLECT(exe, a.binaries, a.datas, upx=False, name="accessible-ftp")
 if mac:
     BUNDLE(files, name="Accessible FTP Server.app", icon=os.environ["AFTP_ICON"],
            bundle_identifier="io.github.aaronpreston12345678.accessible-ftp-server", version=version,
-           info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "11.0",
+           info_plist={"NSHighResolutionCapable": True, # On Intel, OpenSSL comes from the computer that builds, which has macOS 15.
+                       "LSMinimumSystemVersion": "15.0" if platform.machine() == "x86_64" else "11.0",
                        "NSLocalNetworkUsageDescription": "To connect to servers on your network."})
