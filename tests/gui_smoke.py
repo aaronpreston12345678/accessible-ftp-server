@@ -145,7 +145,36 @@ def test():
     names_of_controls()
     if len(sys.argv) > 1:
         time.sleep(float(os.environ.get("SMOKE_WAIT", "1")))  # others may look at us now
+    voice_choice(f)
     print("voice:", feedback.speak("Test"), "sound:", feedback.play("connected"))
+
+
+def voice_choice(f):
+    """Every installed SAPI voice can be chosen, is saved, and speaks the transfers."""
+    installed = feedback.voices()
+    print("SAPI voices:", [n for _, n in installed])
+
+    def choose(n):
+        with client_ui.ClientSettingsDialog(f, config) as d:
+            before = d.voice.GetSelection()
+            assert d.voice.GetCount() == 2 + len(installed)
+            d.voice.SetSelection(n)
+            d.save()
+            return before
+    for n, (voice, _) in enumerate(installed, 2):
+        ui(lambda: choose(n))
+        assert sc.Config(data)["sapi_voice"] == voice and config["windows_voice"]
+        ui(lambda: f.speak_transfer("Download 50 percent", latest=True))
+        assert ui(lambda: feedback._voice.Voice.Id) == voice
+    assert ui(lambda: choose(1)) == (1 + len(installed) if installed else 0)
+    assert config["windows_voice"] and config["sapi_voice"] == ""
+    if installed:  # a voice that was uninstalled: the default one speaks
+        default = ui(lambda: feedback._sapi("").Voice.Id)
+        assert ui(lambda: feedback.speak("Test", "removed voice"))
+        assert ui(lambda: feedback._voice.Voice.Id) == default
+        config.update({"sapi_voice": "removed voice"})
+    assert ui(lambda: choose(0)) == 1
+    assert not config["windows_voice"]
 
 
 def queue(f):

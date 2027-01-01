@@ -56,7 +56,7 @@ There are different sounds for a connection that works, a finished download, a f
 upload, and a failed transfer. The progress is spoken every 10 percent. Press \
 Control+comma to hear the sounds, change how often the progress is spoken, or turn \
 either of them off. There you can also choose the {VOICE}, which keeps speaking \
-while the client is hidden in the {TRAY}.
+while the client is hidden in the {TRAY}.{VOICES}
 
 NAMES FOR CONNECTIONS
 Choose any name when you add a connection. To change it later, open the Connection \
@@ -87,6 +87,8 @@ if system.WINDOWS:
                  "failed or were cancelled stay in the queue, so you can try them again. If two "
                  "items have the same name, the second one gets a number. The queue is emptied "
                  "when you close the client.\n\n",
+        "VOICES": " The list also has every SAPI voice on this computer, so you can choose which "
+                  "one you hear. Press Hear the Windows voice to try it.",
         "SELECT": "Control+Space: select or unselect an item\nApplications key: menu of actions\n",
         "REOPEN": "Choose the notification or the tray icon to open the window again. To reach the "
                   "icon with the keyboard, press Windows+B, and look under Show hidden icons if it "
@@ -95,7 +97,7 @@ if system.WINDOWS:
                  "be used on another computer or by another Windows user."}
 else:
     HELP_PARTS = {
-        "QUEUE_KEYS": "", "QUEUE": "",
+        "QUEUE_KEYS": "", "QUEUE": "", "VOICES": "",
         "SELECT": "Shift+F10: menu of actions\n" if not system.MAC else "",
         "REOPEN": ("To open the window again, choose the program in the Dock. The program also has "
                    "an icon in the menu bar. In VoiceOver, press VO+M twice to reach it."
@@ -348,21 +350,33 @@ class ClientSettingsDialog(FormDialog):
         self.every = form.choice("Speak the p&rogress of transfers:", [
             f"Every {n} percent" if n else "Never" for n in self.STEPS],
             self.STEPS.index(every) if every in self.STEPS else 2)
+        # Each installed SAPI voice has its own line, after the default one.
+        installed = feedback.voices()
+        self.voice_ids = [""] + [v for v, _ in installed]
+        chosen = config["sapi_voice"]
         self.voice = form.choice("Speak transfers &with:", [
             "My screen reader, while the client is in front",
-            f"The {desktop.VOICE}, also while the client is hidden"], int(config["windows_voice"]))
+            f"The {'default ' if installed else ''}{desktop.VOICE}, also while the client is hidden",
+            *(name for _, name in installed)],
+            1 + (self.voice_ids.index(chosen) if chosen in self.voice_ids else 0)
+            if config["windows_voice"] else 0)
         test = wx.Button(self, label=f"&Hear the {desktop.VOICE}")
-        test.Bind(wx.EVT_BUTTON, lambda e: feedback.speak("Download 50 percent") or message(
+        test.Bind(wx.EVT_BUTTON, lambda e: feedback.speak("Download 50 percent", self.voice_id()) or message(
             self, "The computer could not speak. Check that a voice is installed.", wx.ICON_ERROR))
         form.sizer.Add(test, 0, wx.LEFT | wx.BOTTOM, 6)
         self.updates = form.check("Check for &new versions once a day", config["check_updates"])
         self.finish(form.sizer)
         self.sounds.SetFocus()
 
+    def voice_id(self):
+        """The chosen SAPI voice. Empty for the default voice, or for the screen reader."""
+        return self.voice_ids[max(self.voice.GetSelection() - 1, 0)]
+
     def save(self):
         self.config.update({"sounds": self.sounds.GetValue(),
                             "speak_every": self.STEPS[self.every.GetSelection()],
-                            "windows_voice": self.voice.GetSelection() == 1,
+                            "windows_voice": self.voice.GetSelection() > 0,
+                            "sapi_voice": self.voice_id(),
                             "check_updates": self.updates.GetValue()})
 
 
@@ -1352,7 +1366,7 @@ class ClientFrame(wx.Frame):
 
     def speak_transfer(self, text, latest=False):
         if self.main.config["windows_voice"]:
-            feedback.speak(text)
+            feedback.speak(text, self.main.config["sapi_voice"])
         else:
             announce(self.progress if self.progress.IsActive() else self, text, latest)
 

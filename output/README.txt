@@ -31,7 +31,9 @@ It connects to FTP, SFTP, WebDAV, Dropbox, OpenDrive, OneDrive and Google Drive.
   keyboard: Windows+B, then Show hidden icons if you hear it, the arrow keys, Enter.
 - Sounds tell you about a connection, a finished download, a finished upload and a
   failed transfer. The progress is spoken every 10 percent. Control+comma changes
-  this, and can turn on a Windows voice that also speaks from the system tray.
+  this, and can turn on a Windows voice that also speaks from the system tray. Choose
+  the voice in the list "Speak transfers with", which has every installed SAPI 5
+  voice. The button "Hear the Windows voice" lets you try it first.
 - You choose the name of each connection. To rename one, open the Connection menu
   and choose Edit or rename connection.
 - Google Drive needs your own free Google client ID and secret. The Google Drive

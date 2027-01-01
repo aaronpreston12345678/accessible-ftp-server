@@ -63,9 +63,10 @@ DEFAULTS = {
     "close_to_tray": True,
     "check_updates": True,
     "last_update_check": 0,
-    "sounds": True,          # these three are for the client
+    "sounds": True,          # these four are for the client
     "speak_every": 10,       # percent, 0 is off
     "windows_voice": False,
+    "sapi_voice": "",        # which Windows voice, empty is the default one
     "users": [],
 }
 
