@@ -2,12 +2,13 @@
 
 usage: gui_smoke.py [folder for a picture]. Exit code 0 means everything worked.
 """
-import faulthandler, os, socket, subprocess, sys, tempfile, threading, time, traceback
+import faulthandler, os, subprocess, sys, tempfile, threading, time, traceback
 faulthandler.dump_traceback_later(100, exit=True)
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 sys.path.insert(0, SRC)
 import wx
 import app as program, client_ui, desktop, feedback, server_core as sc, system
+from ports import free_port as port
 
 base = os.path.realpath(tempfile.mkdtemp())
 home, save, data = (os.path.join(base, x) for x in ("home", "save", "data"))
@@ -15,12 +16,6 @@ os.makedirs(os.path.join(home, "pics", "in")); os.makedirs(save)
 for name, size in (("pics/a.bin", 1500000), ("pics/in/b.bin", 500000), ("one.txt", 10), ("two.txt", 20)):
     with open(os.path.join(home, *name.split("/")), "wb") as f:
         f.write(b"x" * size)
-
-
-def port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 fp = port()

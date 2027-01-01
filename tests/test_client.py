@@ -4,14 +4,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import client_core as cc
 import server_core as sc
 import system
+from ports import free_port
 
 EXE = os.path.join(os.path.dirname(sc.__file__), "rclone", system.RCLONE)
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class Base(unittest.TestCase):

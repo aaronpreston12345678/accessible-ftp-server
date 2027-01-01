@@ -4,7 +4,6 @@ import asyncio
 import ftplib
 import io
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -16,15 +15,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import asyncssh
 import server_core as core
 import system
+from ports import free_port
 
 ALL = [k for k, _ in core.PERMISSIONS]
 PW = "test-pässword-1"
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class Base(unittest.TestCase):
