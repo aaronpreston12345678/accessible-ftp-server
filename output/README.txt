@@ -1,4 +1,4 @@
-ACCESSIBLE FTP SERVER AND CLIENT 1.4.0
+ACCESSIBLE FTP SERVER AND CLIENT 1.4.1
 
 FILES
 AccessibleFTPServer-Setup.exe: the installer, for the server and the client.

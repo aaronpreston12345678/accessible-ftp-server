@@ -34,7 +34,7 @@ from pyftpdlib.servers import FTPServer
 import system
 
 APP_NAME = "Accessible FTP Server"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 # (key, label shown to the user)
 PERMISSIONS = [
